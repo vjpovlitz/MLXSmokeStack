@@ -18,8 +18,7 @@ def nms(boxes: mx.array, scores: mx.array, iou_threshold: float = 0.5) -> mx.arr
     """
     Non-Maximum Suppression for object detection.
     
-    Filters out overlapping bounding boxes based on their IoU and confidence scores.
-    Optimized for MLX with efficient memory usage and Metal acceleration.
+    MLX-compatible implementation using simpler operations.
     
     Args:
         boxes: Array of shape (N, 4) representing boxes in [x1, y1, x2, y2] format
@@ -28,50 +27,39 @@ def nms(boxes: mx.array, scores: mx.array, iou_threshold: float = 0.5) -> mx.arr
         
     Returns:
         Indices of kept boxes as array of shape (K,) where K <= N
-        
-    Example:
-        >>> import mlx.core as mx
-        >>> import mlx_vision.ops as ops
-        >>> boxes = mx.array([[0, 0, 10, 10], [1, 1, 11, 11], [20, 20, 30, 30]])
-        >>> scores = mx.array([0.9, 0.8, 0.7])
-        >>> keep = ops.nms(boxes, scores, iou_threshold=0.5)
     """
     if len(boxes) == 0:
         return mx.array([], dtype=mx.int32)
     
     # Sort by scores in descending order
-    sorted_indices = mx.argsort(scores)[::-1]  # Reverse for descending
-    sorted_boxes = boxes[sorted_indices]
+    sorted_indices = mx.argsort(scores)[::-1]
     
     keep = []
-    remaining_mask = mx.ones(len(sorted_boxes), dtype=mx.bool_)
+    processed = set()
     
-    while mx.any(remaining_mask):
-        # Get the highest scoring remaining box
-        remaining_indices = mx.where(remaining_mask)[0]
-        if len(remaining_indices) == 0:
-            break
+    # Convert to Python list for iteration (MLX arrays don't support boolean indexing yet)
+    sorted_indices_list = sorted_indices.tolist()
+    
+    for i, current_idx in enumerate(sorted_indices_list):
+        if current_idx in processed:
+            continue
             
-        current_idx = remaining_indices[0]
-        keep.append(sorted_indices[current_idx])
+        keep.append(current_idx)
         
-        if len(remaining_indices) == 1:
-            break
+        # Get current box
+        current_box = boxes[current_idx:current_idx+1]  # Keep 2D shape
+        
+        # Check against remaining boxes
+        for j in range(i + 1, len(sorted_indices_list)):
+            other_idx = sorted_indices_list[j]
+            if other_idx in processed:
+                continue
+                
+            other_box = boxes[other_idx:other_idx+1]
+            iou = bbox_iou(current_box, other_box)[0, 0]  # Single value
             
-        # Compute IoU with all remaining boxes
-        current_box = sorted_boxes[current_idx:current_idx+1]  # Keep 2D shape
-        remaining_boxes = sorted_boxes[remaining_indices[1:]]
-        
-        ious = bbox_iou(current_box, remaining_boxes).flatten()
-        
-        # Update mask: remove boxes with IoU > threshold
-        # Mark current box as processed
-        remaining_mask = remaining_mask.at[current_idx].set(False)
-        
-        # Mark overlapping boxes as processed  
-        overlapping_indices = remaining_indices[1:][ious > iou_threshold]
-        for idx in overlapping_indices:
-            remaining_mask = remaining_mask.at[idx].set(False)
+            if float(iou) > iou_threshold:
+                processed.add(other_idx)
     
     return mx.array(keep, dtype=mx.int32)
 

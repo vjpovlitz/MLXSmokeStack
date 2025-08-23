@@ -38,13 +38,9 @@ def generate_anchors(
         >>> anchors = ops.generate_anchors(base_size=16, ratios=[0.5, 1.0, 2.0])
         >>> print(anchors.shape)  # (9, 4) for 3 ratios × 3 scales
     """
-    num_ratios = len(ratios)
-    num_scales = len(scales)
-    num_anchors = num_ratios * num_scales
+    # Collect all anchors in a list first, then convert to array
+    anchor_list = []
     
-    anchors = mx.zeros((num_anchors, 4))
-    
-    anchor_idx = 0
     for scale in scales:
         for ratio in ratios:
             # Compute width and height
@@ -58,10 +54,9 @@ def generate_anchors(
             x2 = w / 2
             y2 = h / 2
             
-            anchors = anchors.at[anchor_idx, :].set(mx.array([x1, y1, x2, y2]))
-            anchor_idx += 1
+            anchor_list.append([float(x1), float(y1), float(x2), float(y2)])
     
-    return anchors
+    return mx.array(anchor_list)
 
 
 def generate_anchor_grid(
