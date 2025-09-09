@@ -12,13 +12,20 @@ Efficient NMS implementations optimized for MLX, leveraging:
 from typing import Optional, Union
 import mlx.core as mx
 from .bbox_utils import bbox_iou
+from ..utils import (
+    validate_boxes, 
+    validate_scores, 
+    validate_matching_lengths, 
+    validate_threshold,
+    PerformanceMonitor
+)
 
 
 def nms(boxes: mx.array, scores: mx.array, iou_threshold: float = 0.5) -> mx.array:
     """
     Non-Maximum Suppression for object detection.
     
-    MLX-compatible implementation using simpler operations.
+    Optimized MLX implementation using vectorized operations for maximum performance.
     
     Args:
         boxes: Array of shape (N, 4) representing boxes in [x1, y1, x2, y2] format
@@ -27,41 +34,68 @@ def nms(boxes: mx.array, scores: mx.array, iou_threshold: float = 0.5) -> mx.arr
         
     Returns:
         Indices of kept boxes as array of shape (K,) where K <= N
+        
+    Raises:
+        ValidationError: If inputs are invalid
     """
-    if len(boxes) == 0:
-        return mx.array([], dtype=mx.int32)
-    
-    # Sort by scores in descending order
-    sorted_indices = mx.argsort(scores)[::-1]
-    
-    keep = []
-    processed = set()
-    
-    # Convert to Python list for iteration (MLX arrays don't support boolean indexing yet)
-    sorted_indices_list = sorted_indices.tolist()
-    
-    for i, current_idx in enumerate(sorted_indices_list):
-        if current_idx in processed:
-            continue
-            
-        keep.append(current_idx)
+    # Comprehensive input validation
+    with PerformanceMonitor("NMS validation"):
+        validate_boxes(boxes, "boxes")
+        validate_scores(scores, "scores")  
+        validate_matching_lengths(boxes, scores)
+        validate_threshold(iou_threshold, "iou_threshold", 0.0, 1.0)
         
-        # Get current box
-        current_box = boxes[current_idx:current_idx+1]  # Keep 2D shape
+        # Early return for empty inputs
+        if len(boxes) == 0:
+            return mx.array([], dtype=mx.int32)
+    
+    # Main NMS algorithm with performance monitoring  
+    with PerformanceMonitor("NMS algorithm"):
+        # Sort by scores in descending order
+        sorted_indices = mx.argsort(scores)[::-1]
+        sorted_boxes = boxes[sorted_indices]
         
-        # Check against remaining boxes
-        for j in range(i + 1, len(sorted_indices_list)):
-            other_idx = sorted_indices_list[j]
-            if other_idx in processed:
+        # Use iterative approach for MLX compatibility while minimizing Python overhead
+        keep_list = []
+        n = len(sorted_boxes)
+        
+        # Track which boxes have been processed
+        suppressed = mx.zeros(n, dtype=mx.bool_)
+        
+        for i in range(n):
+            if suppressed[i]:
                 continue
                 
-            other_box = boxes[other_idx:other_idx+1]
-            iou = bbox_iou(current_box, other_box)[0, 0]  # Single value
+            # Keep this box
+            keep_list.append(i)
             
-            if float(iou) > iou_threshold:
-                processed.add(other_idx)
-    
-    return mx.array(keep, dtype=mx.int32)
+            # Compare current box with remaining boxes in batch
+            if i < n - 1:
+                current_box = sorted_boxes[i:i+1]  # (1, 4)
+                remaining_boxes = sorted_boxes[i+1:]  # (N-i-1, 4)
+                
+                # Compute IoU with all remaining boxes at once
+                ious = bbox_iou(current_box, remaining_boxes).flatten()  # (N-i-1,)
+                
+                # Mark boxes with high IoU as suppressed
+                suppress_mask = ious > iou_threshold
+                
+                # Update suppressed array for remaining indices
+                remaining_indices = mx.arange(i+1, n)
+                new_suppressed_values = suppressed[remaining_indices] | suppress_mask
+                
+                # Reconstruct the suppressed array
+                suppressed = mx.concatenate([
+                    suppressed[:i+1], 
+                    new_suppressed_values
+                ])
+        
+        # Convert to original indices
+        if len(keep_list) == 0:
+            return mx.array([], dtype=mx.int32)
+        
+        keep_indices = mx.array(keep_list, dtype=mx.int32)
+        return sorted_indices[keep_indices]
 
 
 def batched_nms(
@@ -123,9 +157,61 @@ def batched_nms(
 
 
 @mx.compile  # JIT compile for maximum performance
-def _nms_compiled(boxes: mx.array, scores: mx.array, iou_threshold: float) -> mx.array:
-    """JIT-compiled version of NMS for maximum performance."""
+def nms_compiled(boxes: mx.array, scores: mx.array, iou_threshold: float = 0.5) -> mx.array:
+    """
+    JIT-compiled version of NMS for maximum performance.
+    
+    Use this for repeated inference where JIT compilation overhead is amortized.
+    """
     return nms(boxes, scores, iou_threshold)
+
+
+def nms_fast(boxes: mx.array, scores: mx.array, iou_threshold: float = 0.5) -> mx.array:
+    """
+    Fastest NMS implementation using aggressive vectorization.
+    
+    This version trades some memory for speed by computing IoU matrix upfront.
+    Use when you have sufficient memory and need maximum speed.
+    """
+    # Input validation
+    if len(boxes) == 0:
+        return mx.array([], dtype=mx.int32)
+        
+    if len(boxes) == 1:
+        return mx.array([0], dtype=mx.int32)
+    
+    # Sort by scores 
+    sorted_indices = mx.argsort(scores)[::-1]
+    sorted_boxes = boxes[sorted_indices]
+    
+    # Compute full IoU matrix (memory intensive but fast)
+    iou_matrix = bbox_iou(sorted_boxes, sorted_boxes)
+    
+    # Create upper triangular mask (avoid self-comparison and duplicates)
+    n = len(sorted_boxes)
+    triu_mask = mx.triu(mx.ones((n, n)), k=1).astype(mx.bool_)
+    
+    # Find overlapping pairs
+    iou_mask = iou_matrix > iou_threshold
+    overlap_pairs = mx.logical_and(iou_mask, triu_mask)
+    
+    # Find boxes to suppress (any box that overlaps with a higher-scored box)
+    suppress_indices = mx.any(overlap_pairs, axis=0)
+    
+    # Keep boxes that are not suppressed
+    keep_mask = mx.logical_not(suppress_indices)
+    
+    # Convert boolean mask to indices
+    keep_indices = []
+    for i, keep in enumerate(keep_mask.tolist()):
+        if keep:
+            keep_indices.append(i)
+    
+    if len(keep_indices) == 0:
+        return mx.array([], dtype=mx.int32)
+    
+    keep_indices = mx.array(keep_indices, dtype=mx.int32)
+    return sorted_indices[keep_indices]
 
 
 def soft_nms(
@@ -163,16 +249,17 @@ def soft_nms(
     
     # Sort by scores in descending order
     sorted_indices = mx.argsort(scores)[::-1]
-    sorted_scores = scores[sorted_indices].copy()  # Make mutable copy
+    sorted_scores = mx.array(scores[sorted_indices])  # Create new array
     sorted_boxes = boxes[sorted_indices]
     
     kept_indices = []
+    current_scores = sorted_scores
     
     for i in range(len(sorted_boxes)):
-        if sorted_scores[i] < score_threshold:
+        if current_scores[i] < score_threshold:
             continue
             
-        kept_indices.append(sorted_indices[i])
+        kept_indices.append(int(sorted_indices[i]))
         
         # Compute IoU with remaining boxes
         if i < len(sorted_boxes) - 1:
@@ -188,11 +275,15 @@ def soft_nms(
             suppress_mask = ious > iou_threshold
             decay = mx.where(suppress_mask, decay, 1.0)
             
-            # Update scores for remaining boxes
-            sorted_scores = sorted_scores.at[i+1:].multiply(decay)
+            # Update scores for remaining boxes (create new array)
+            remaining_scores = current_scores[i+1:] * decay
+            current_scores = mx.concatenate([
+                current_scores[:i+1], 
+                remaining_scores
+            ])
     
-    kept_indices = mx.array(kept_indices, dtype=mx.int32)
-    final_scores = sorted_scores[kept_indices] if len(kept_indices) > 0 else mx.array([])
+    kept_indices = mx.array(kept_indices, dtype=mx.int32) if kept_indices else mx.array([], dtype=mx.int32)
+    final_scores = current_scores[kept_indices] if len(kept_indices) > 0 else mx.array([])
     
     return kept_indices, final_scores
 

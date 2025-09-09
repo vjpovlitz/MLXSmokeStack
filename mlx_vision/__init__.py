@@ -14,7 +14,7 @@ Core modules:
 - utils: Utility functions
 """
 
-from . import ops, models, data
+from . import ops, models, data, utils
 
 __version__ = "0.1.0"
-__all__ = ["ops", "models", "data"]
+__all__ = ["ops", "models", "data", "utils"]

@@ -11,6 +11,7 @@ Core bounding box operations optimized for MLX:
 
 from typing import Union
 import mlx.core as mx
+from ..utils import validate_boxes, PerformanceMonitor
 
 
 def box_area(boxes: mx.array) -> mx.array:
@@ -46,31 +47,39 @@ def bbox_iou(boxes1: mx.array, boxes2: mx.array) -> mx.array:
         >>> boxes1 = mx.array([[0, 0, 10, 10], [5, 5, 15, 15]])
         >>> boxes2 = mx.array([[0, 0, 5, 5], [10, 10, 20, 20]])
         >>> iou = ops.bbox_iou(boxes1, boxes2)
+        
+    Raises:
+        ValidationError: If input boxes are invalid
     """
-    area1 = box_area(boxes1)  # (N,)
-    area2 = box_area(boxes2)  # (M,)
+    # Input validation
+    validate_boxes(boxes1, "boxes1")
+    validate_boxes(boxes2, "boxes2")
     
-    # Compute intersection
-    # Expand dimensions for broadcasting: boxes1 (N, 1, 4), boxes2 (1, M, 4)
-    boxes1_expanded = boxes1[:, None, :]  # (N, 1, 4)
-    boxes2_expanded = boxes2[None, :, :]  # (1, M, 4)
-    
-    # Get intersection coordinates
-    x1 = mx.maximum(boxes1_expanded[..., 0], boxes2_expanded[..., 0])  # (N, M)
-    y1 = mx.maximum(boxes1_expanded[..., 1], boxes2_expanded[..., 1])  # (N, M)
-    x2 = mx.minimum(boxes1_expanded[..., 2], boxes2_expanded[..., 2])  # (N, M)
-    y2 = mx.minimum(boxes1_expanded[..., 3], boxes2_expanded[..., 3])  # (N, M)
-    
-    # Compute intersection area
-    intersection = mx.maximum(x2 - x1, 0) * mx.maximum(y2 - y1, 0)  # (N, M)
-    
-    # Compute union area
-    union = area1[:, None] + area2[None, :] - intersection  # (N, M)
-    
-    # Compute IoU, handle division by zero
-    iou = intersection / mx.maximum(union, 1e-10)
-    
-    return iou
+    with PerformanceMonitor("IoU computation"):
+        area1 = box_area(boxes1)  # (N,)
+        area2 = box_area(boxes2)  # (M,)
+        
+        # Compute intersection
+        # Expand dimensions for broadcasting: boxes1 (N, 1, 4), boxes2 (1, M, 4)
+        boxes1_expanded = boxes1[:, None, :]  # (N, 1, 4)
+        boxes2_expanded = boxes2[None, :, :]  # (1, M, 4)
+        
+        # Get intersection coordinates
+        x1 = mx.maximum(boxes1_expanded[..., 0], boxes2_expanded[..., 0])  # (N, M)
+        y1 = mx.maximum(boxes1_expanded[..., 1], boxes2_expanded[..., 1])  # (N, M)
+        x2 = mx.minimum(boxes1_expanded[..., 2], boxes2_expanded[..., 2])  # (N, M)
+        y2 = mx.minimum(boxes1_expanded[..., 3], boxes2_expanded[..., 3])  # (N, M)
+        
+        # Compute intersection area
+        intersection = mx.maximum(x2 - x1, 0) * mx.maximum(y2 - y1, 0)  # (N, M)
+        
+        # Compute union area
+        union = area1[:, None] + area2[None, :] - intersection  # (N, M)
+        
+        # Compute IoU, handle division by zero
+        iou = intersection / mx.maximum(union, 1e-10)
+        
+        return iou
 
 
 def bbox_transform(boxes: mx.array, deltas: mx.array) -> mx.array:

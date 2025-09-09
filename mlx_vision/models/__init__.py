@@ -10,15 +10,18 @@ Computer vision models optimized for MLX:
 - Feature pyramid networks (FPN)
 """
 
-from .detection import YOLOv8, YOLOHead, DetectionModel
+from .detection import YOLOv8, YOLOHead, DetectionModel, create_yolo_loss, yolo_loss
 from .backbones import ResNetBackbone, EfficientNetBackbone
 from .necks import FeaturePyramidNetwork, PathAggregationNetwork
+from .losses import YOLOv8Loss, FocalLoss, IoULoss
 
 __all__ = [
     # Detection models
     "YOLOv8",
     "YOLOHead", 
     "DetectionModel",
+    "create_yolo_loss",
+    "yolo_loss",
     
     # Backbone networks
     "ResNetBackbone",
@@ -27,4 +30,9 @@ __all__ = [
     # Feature pyramid networks
     "FeaturePyramidNetwork",
     "PathAggregationNetwork",
+    
+    # Loss functions
+    "YOLOv8Loss",
+    "FocalLoss", 
+    "IoULoss",
 ]

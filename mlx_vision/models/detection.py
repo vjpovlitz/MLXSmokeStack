@@ -400,23 +400,44 @@ class DetectionModel(Module):
         return predictions
 
 
-# Utility functions for YOLO models
-@mx.compile  # JIT compile for performance
-def _yolo_loss(predictions: List[Dict[str, mx.array]], targets: mx.array) -> mx.array:
+# Import the complete loss function
+from .losses import YOLOv8Loss, yolo_loss_compiled
+
+
+# Training utilities for YOLO models
+def create_yolo_loss(num_classes: int, **kwargs) -> YOLOv8Loss:
     """
-    Compute YOLO loss (placeholder for training implementation).
+    Create a YOLOv8 loss function.
     
     Args:
-        predictions: List of prediction dictionaries
-        targets: Ground truth targets
+        num_classes: Number of object classes
+        **kwargs: Additional loss configuration parameters
         
     Returns:
-        Total loss value
+        Configured YOLOv8Loss instance
     """
-    # This would implement the full YOLO loss computation
-    # Including classification, regression, and objectness losses
-    # For now, return a placeholder
-    return mx.array(0.0)
+    return YOLOv8Loss(num_classes=num_classes, **kwargs)
+
+
+@mx.compile  # JIT compile for performance
+def yolo_loss(
+    predictions: List[Dict[str, mx.array]], 
+    targets: List[Dict[str, mx.array]], 
+    num_classes: int
+) -> Dict[str, mx.array]:
+    """
+    Compute complete YOLOv8 loss.
+    
+    Args:
+        predictions: List of prediction dictionaries from model forward pass
+        targets: List of target dictionaries for each image
+        num_classes: Number of object classes
+        
+    Returns:
+        Dictionary with individual losses and total loss
+    """
+    loss_fn = YOLOv8Loss(num_classes=num_classes)
+    return loss_fn(predictions, targets)
 
 
 def load_yolo_weights(model: YOLOv8, weights_path: str) -> YOLOv8:

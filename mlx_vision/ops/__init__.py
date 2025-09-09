@@ -11,7 +11,7 @@ Core computer vision operations optimized for MLX:
 """
 
 from .bbox_utils import bbox_iou, bbox_transform, bbox_clip, box_area
-from .nms import nms, batched_nms, soft_nms
+from .nms import nms, nms_fast, nms_compiled, batched_nms, soft_nms
 from .roi_ops import roi_pool, roi_align
 from .anchor_gen import generate_anchors, AnchorGenerator
 
@@ -24,6 +24,8 @@ __all__ = [
     
     # Non-maximum suppression
     "nms",
+    "nms_fast",
+    "nms_compiled", 
     "batched_nms",
     "soft_nms",
     
